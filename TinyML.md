@@ -153,6 +153,16 @@ Temps d'inférence **1 ms**, RAM **1,4 Ko**, Flash **16,5 Ko**.
 
 ![Performances](images/ei_accel_perf.png)
 
+### 4.5 Pourquoi ces choix
+**Paramètres.** J'ai gardé les **valeurs par défaut** d'Edge Impulse (Spectral Analysis, classifieur Dense 20 → 10, learning rate 0,0005). Le seul réglage que j'ai modifié est le **nombre de cycles d'entraînement : 300**. Je n'ai pas comparé d'autres architectures.
+
+- **Spectral Analysis (FFT)** : ce qui distingue les trois classes est la *forme du signal dans le temps*. Au repos, le signal est presque constant ; un geste normal est irrégulier ; un geste répétitif est périodique. Une FFT résume ces différences en fréquences, ce qui est plus robuste que les valeurs brutes (qui changent selon le moment où commence la fenêtre).
+- **Fréquence 62,5 Hz et fenêtre de 4 s** : les mouvements du corps sont lents (quelques hertz), 62,5 Hz suffit largement. 4 s contiennent plusieurs répétitions d'un geste lent, ce qui permet de voir sa périodicité.
+- **Réseau Dense simple, sans CNN ni LSTM** : la FFT a déjà extrait les caractéristiques utiles (111 valeurs). Il ne reste qu'une classification en 3 classes, qu'un petit réseau suffit à faire. Il tient dans **1,4 Ko de RAM et 16,5 Ko de Flash**, avec 1 ms d'inférence, ce qui convient à l'ESP32.
+- **300 cycles** : le jeu d'entraînement est petit (21 échantillons), j'ai donc laissé plus de cycles au réseau pour converger.
+- **Quantification int8** : le modèle est plus petit et plus rapide sur l'ESP32. Ici, aucune perte de précision (100 % en float32 comme en int8).
+- **Pas de Dropout** : le Dropout sert à limiter le sur-apprentissage. Je ne l'ai pas utilisé car le réseau est très petit et que la validation et le test donnent le même résultat (100 %), sans écart qui signalerait une mémorisation. Ce test reste toutefois petit (6 échantillons) : avec plus de données de test, un écart pourrait apparaître, et le Dropout ou davantage de données seraient alors à essayer.
+
 ## 5. Modèle 2 : cardiaque (MAX30102)
 
 ### 5.1 Source des données : jeu de données externe PMData
@@ -286,6 +296,16 @@ Je ne l'ai pas utilisé, car :
 
 Pistes si le modèle montrait un jour du sur-apprentissage : Dropout, plus de participants, ou plus de données.
 
+### 5.8 Pourquoi ces choix
+**Paramètres.** Comme pour le modèle mouvement, j'ai gardé les **valeurs par défaut** d'Edge Impulse. Seul le **nombre de cycles** est réglé par moi : **100**. Je n'ai pas comparé d'autres architectures.
+
+- **Flatten et non Spectral Analysis** : le BPM est un signal lent, échantillonné à 1 Hz, qui n'a pas de fréquences à analyser. Ce qui informe sur l'effort est son **niveau** (moyenne, minimum, maximum) et sa **variation** (écart-type, skewness, kurtosis). Flatten calcule ces 7 valeurs.
+- **Réseau Dense 20 → 10 → 3** : avec seulement 7 entrées, un petit réseau suffit. Il prend **1,3 Ko de RAM et 14,5 Ko de Flash**, pour 1 ms d'inférence.
+- **100 cycles** : ce jeu contient beaucoup plus d'exemples que celui du mouvement (1 782 fenêtres contre 21 échantillons). Le réseau converge donc plus vite. Je n'ai pas cherché à optimiser ce nombre davantage.
+- **Quantification int8** : le résultat est équivalent (86,61 % en int8 contre 85,91 % en float32), pour un modèle plus petit et plus rapide (1 ms contre 3 ms).
+- **Étiquettes indépendantes du BPM** : voir 5.2. Sans cela, le modèle aurait seulement retrouvé des seuils de BPM.
+- **Test sur une autre personne** : l'entraînement et le test utilisent des participants différents (voir 5.3), pour mesurer si le modèle fonctionne sur quelqu'un qu'il n'a jamais vu.
+
 ## 6. Déploiement sur les ESP32
 
 Pour les deux modèles, j'ai exporté la **bibliothèque Arduino** depuis Edge Impulse (page Deployment) en choisissant **Quantized (int8)**. Cette version est celle testée ci-dessus.
@@ -364,6 +384,7 @@ Nouvel onglet « **TinyML** » ; les onglets Infrastructure ne sont pas modifié
 - **Modèles TinyML embarqués** : une carte pour le mouvement, une pour le cardiaque (classe, confiance en pourcentage, barre de confiance). Si aucune mesure récente, « Aucune mesure récente ».
 - **Capteurs** : température, humidité, BPM, SpO2, graphique du BPM, diagnostic du slave.
 - **Historique** : graphique des classes sur 3 niveaux (0, 1, 2).
+- **Durée d'affichage** : une classe reste affichée jusqu'au résultat suivant (environ 4 s pour le mouvement, 5 s pour le cardiaque) ; sans mesure récente, la carte indique « Aucune mesure récente ».
 
 | Niveau | Mouvement | Cardiaque |
 |---|---|---|
@@ -420,11 +441,18 @@ L'alarme se déclenche quand **les deux** conditions sont vraies en même temps 
 - avec une **confiance ≥ 0,80** pour chacun ;
 - et des données **de moins de 30 s** (un résultat périmé est ignoré).
 
-L'alarme est **mémorisée** : une fois déclenchée, elle reste allumée même si les conditions disparaissent, jusqu'à l'acquittement. Elle allume la LED du Pilotage (`esp32/output` = `1`) et s'affiche sur le dashboard.
+L'alarme est **mémorisée** : une fois déclenchée, elle reste affichée et la LED reste allumée, même si les conditions disparaissent, **jusqu'à l'appui sur le bouton** (pas de durée limite). Elle allume la LED du Pilotage (`esp32/output` = `1`) et s'affiche sur le dashboard.
 
 **Acquittement** : un appui sur le bouton du Pilotage (`esp32/button`, front montant) éteint l'alarme et la LED, puis impose **30 s de silence** avant qu'elle puisse se redéclencher.
 
 L'ancien flux « Surveillance Patient IoT » (seuil à 100 BPM, qui commandait aussi la LED) est **désactivé** pendant la démonstration pour éviter un conflit sur `esp32/output`.
+
+### 7.3 Pourquoi ces seuils et cette règle
+- **Deux modèles, condition « ET »** : un BPM élevé seul peut venir du stress, d'un repas ou d'une montée d'escalier, et un geste répétitif seul n'est pas pénible s'il n'y a pas d'effort cardiaque. Exiger les deux limite les fausses alarmes.
+- **Confiance ≥ 0,80 pour l'alarme** : avec 3 classes, un résultat au hasard donnerait environ 0,33. Déclencher une alarme demande plus de certitude qu'afficher une classe. Je préfère manquer une alarme douteuse plutôt qu'en déclencher de fausses. Ce seuil est un choix de prudence, je ne l'ai pas optimisé avec une étude dédiée.
+- **Confiance < 0,60 : résultat marqué « faible »** : en dessous, le modèle hésite entre plusieurs classes ; le résultat est affiché mais signalé comme peu fiable.
+- **Données de moins de 30 s** : un vieux résultat ne doit pas déclencher une alarme maintenant.
+- **Alarme mémorisée + acquittement + 30 s de silence** : une alarme brève ne doit pas passer inaperçue, et une alarme acquittée ne doit pas se redéclencher immédiatement.
 
 ## 8. Pilotage : LED d'alarme et bouton d'acquittement
 - LED sur **IO25**, bouton sur **IO26** (entrée avec résistance de rappel interne : niveau bas = appuyé).
@@ -438,6 +466,27 @@ L'ancien flux « Surveillance Patient IoT » (seuil à 100 BPM, qui commandait a
 3. Dashboard : repos, puis geste répétitif sur l'accéléromètre, puis doigt posé sur le MAX30102 avec effort ; l'alarme se déclenche, la LED s'allume (4 à 5 min).
 4. Appui sur le bouton du Pilotage : acquittement, LED éteinte.
 5. Questions : confusions du modèle cardiaque et limites (1 à 2 min).
+
+
+### Temps et durées à connaître
+| Élément | Durée |
+|---|---|
+| Fenêtre du modèle mouvement | 4 s (250 mesures à 62,5 Hz, une mesure toutes les 16 ms) |
+| Nouveau résultat mouvement (Serial, MQTT, dashboard) | environ toutes les 4 s |
+| Temps d'inférence mouvement sur l'ESP32 | DSP 6 ms + réseau 1 ms |
+| Fenêtre du modèle cardiaque | 20 s (20 valeurs de BPM, une par seconde) |
+| Premier résultat cardiaque après le démarrage ou le retour du doigt | environ 20 s |
+| Résultats cardiaques suivants (Serial, MQTT, dashboard) | toutes les 5 s |
+| Temps d'inférence cardiaque sur l'ESP32 | DSP 0 ms + réseau 1 ms |
+| Mesure manquante du MAX30102 tolérée | jusqu'à 8 s |
+| DHT11 (température, humidité) | toutes les 4 s |
+| Une classe reste affichée sur le dashboard | jusqu'au résultat suivant (environ 4 s pour le mouvement, 5 s pour le cardiaque) |
+| Réaction à un changement de geste | environ 4 à 8 s (fenêtres sans recouvrement) |
+| Résultat considéré comme périmé par l'alarme | plus de 30 s |
+| Alarme mémorisée | reste affichée, LED allumée, jusqu'à l'appui sur le bouton |
+| Silence après acquittement | 30 s |
+
+Ces durées viennent de la longueur des fenêtres et de la cadence du code ; je n'ai pas mesuré le délai total entre un événement réel et son affichage (il est de l'ordre d'une fenêtre, soit environ 4 à 5 s).
 
 ## 10. Difficultés rencontrées
 
@@ -453,11 +502,38 @@ L'ancien flux « Surveillance Patient IoT » (seuil à 100 BPM, qui commandait a
 
 ## 11. Limites et améliorations
 
+### Données
+- **Modèle mouvement** : 27 échantillons au total, enregistrés par une seule personne, dans une seule session, avec un téléphone. Le test ne compte que 6 échantillons : le 100 % obtenu est encourageant mais ne prouve pas que le modèle fonctionne pour d'autres personnes ou d'autres gestes.
+- **Capteur différent** : le modèle mouvement est entraîné avec l'accéléromètre du téléphone et déployé avec un MPU6050. Les deux travaillent dans la même unité (m/s²), mais leur bruit et leur orientation peuvent différer.
+- **Modèle cardiaque** : 4 participants au total (3 en entraînement, 1 en test). Le niveau de BPM varie d'une personne à l'autre, et un seul test ne permet pas de mesurer cette variation.
+- **Les gestes testés sont simples** : 3 classes seulement. Un geste réel au travail est plus varié.
+
+### Modèles
+- **Précision cardiaque de 86,61 %** : les classes voisines se confondent (légère ↔ soutenue, repos → légère, voir 5.5). Les données ne permettent pas de les séparer mieux.
+- **La confiance n'est pas l'exactitude** : une confiance de 93 % signifie que le modèle est sûr de lui, pas qu'il a raison.
+- **Une activité à la fois** : chaque modèle donne une classe sur une fenêtre ; il ne suit pas l'évolution sur plusieurs minutes.
+- **Mise en route du cardiaque** : il faut environ 20 s de mesures avant la première prédiction.
+
+### Capteurs
 - **Poignet contre doigt** : PMData vient de montres au poignet (Fitbit) ; le MAX30102 mesure au doigt. Les valeurs peuvent différer et le BPM du capteur au repos peut paraître trop élevé, ce qui fait répondre « activité soutenue ». Au repos, le capteur a affiché environ 104 à 108 BPM pendant les essais, sans comparaison avec une mesure manuelle du pouls : c'est une limite connue du prototype, à valider avec des mesures de référence.
-- Le niveau de BPM varie d'une personne à l'autre ; un seul participant de test (`p04`) et 4 participants au total.
-- Le jeu mesure l'**effort physique**, pas directement la pénibilité au travail : l'effort cardiaque sert d'indicateur.
-- Modèle mouvements : test de seulement 6 échantillons, d'une seule personne et enregistrés avec un téléphone.
-- Améliorations : plus de participants et de personnes, enregistrement des gestes directement avec le MPU6050, étalonnage du BPM par personne.
+- **Le MAX30102 est sensible aux mouvements du doigt** et coupe parfois ses mesures (tolérance de 8 s ajoutée sur la carte).
+
+### Système
+- **Délai** : le modèle mouvement donne un résultat toutes les 4 s environ (fenêtres consécutives), le modèle cardiaque toutes les 5 s. Ce n'est pas du temps réel instantané.
+- **La logique d'alarme est dans Node-RED**, donc sur le Raspberry Pi : si le Raspberry ou le WiFi tombe, il n'y a plus d'alarme. Les ESP32 ne décident pas seuls.
+- **MQTT non chiffré** (port 1883, sans TLS) sur le réseau local du cours : acceptable pour un prototype, pas pour des données de santé réelles.
+- **Règle d'alarme simple** : deux conditions fixes et des seuils choisis par prudence, non optimisés.
+
+### Portée du projet
+- Le jeu mesure l'**effort physique**, pas directement la pénibilité au travail : l'effort cardiaque et le geste répétitif servent d'indicateurs.
+- C'est un **prototype pédagogique**, pas un dispositif médical : il n'a pas été validé cliniquement.
+
+### Améliorations possibles
+- Plus de personnes et plus de gestes, avec enregistrement directement avec le MPU6050.
+- Étalonnage du BPM par personne (repos propre à chacun) et comparaison du capteur avec une mesure de référence.
+- Un test plus grand pour le modèle mouvement, puis Dropout ou augmentation de données si un écart apparaît.
+- Chiffrer MQTT (TLS) et utiliser un identifiant sur le broker.
+- Passer à d'autres types de gestes liés à la pénibilité (port de charge, posture).
 
 ## 12. Conformité avec l'énoncé
 
@@ -467,9 +543,9 @@ L'ancien flux « Surveillance Patient IoT » (seuil à 100 BPM, qui commandait a
 | ≥ 3 classes dont une « normale », découpage ~80/20 | Fait (78/22 et 82/18) |
 | Chaîne Edge Impulse complète (fenêtre, DSP, classifieur) | Fait pour les deux modèles |
 | Précision + matrice de confusion sur le test, explication des confusions | Fait pour les deux modèles |
-| ESP32 : Serial Monitor (classe, confiance, ms) | Fait `[captures à ajouter]` |
-| MQTT JSON `{"classe","confiance"}` | Cardiaque : fait. Mouvement : la clé du code actuel est `confidence` `[À CORRIGER ou à signaler]` |
-| Node-RED : onglet « TinyML », dashboard, alarme sur seuil, LED, acquittement | Fait `[captures à ajouter]` |
+| ESP32 : Serial Monitor (classe, confiance, ms) | Fait (captures en 6) |
+| MQTT JSON `{"classe","confiance"}` | Cardiaque : clé `confiance`. Mouvement : le code publie la clé `confidence` (Node-RED lit les deux noms) |
+| Node-RED : onglet « TinyML », dashboard, alarme sur seuil, LED, acquittement | Fait (captures en 7) |
 | Démonstration de bout en bout | Prête, à répéter |
 
 ## 13. Références
