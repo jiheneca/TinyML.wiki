@@ -175,7 +175,6 @@ Aucune donnée n'est inventée : le jeu vient d'une étude publique avec des mon
 | **Publication** | 11th ACM Multimedia Systems Conference (MMSys '20), 2020 |
 | **Lien du jeu de données** | https://datasets.simula.no/pmdata |
 | **Dépôt OSF (téléchargement)** | https://osf.io/vx4bk/files/osfstorage |
-| **Lien de la publication** | https://dl.acm.org/doi/10.1145/3339825.3394926 |
 | **Licence** | CC BY 4.0 |
 | **Contenu** | Données de 16 personnes pendant 5 mois (montre Fitbit Versa 2, application de suivi sportif, questionnaires) |
 
