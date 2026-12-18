@@ -105,7 +105,7 @@ Le Master affiche ce code et sa description dans son Serial Monitor. Le slave pu
 ### 4.1 Données : collectées par moi, avec un téléphone
 - Les données sont **réelles** et enregistrées par moi-même. Aucune donnée synthétique.
 - Protocole : j'ai relié mon **téléphone** au projet Edge Impulse (`jcachia-project-1`) en scannant le **QR code** du projet. L'accéléromètre du téléphone a servi à enregistrer chaque mouvement, un échantillon de 10 s à la fois.
-- Classes : `Geste normal`, `Geste répétitif`, `Repos` (la classe « normale » est `Geste normal`).
+- Classes : `Geste normal`, `Geste répétitif`, `Repos` .
 - Total : **4 min 23 s**, soit 27 échantillons d'environ 10 s. Découpage **78 % / 22 %** : **21 échantillons en entraînement, 6 en test** (2 par classe).
 
 ![Jeu d'entraînement](images/ei_accel_dataset.png)
