@@ -36,7 +36,7 @@ Chaque carte publie sa classe et sa confiance en MQTT. Node-RED les affiche et d
 
 Un modèle par carte (autorisé par l'enseignant). Chaque modèle tourne **sur le microcontrôleur** ; la fusion des deux résultats se fait dans Node-RED, donc les longueurs de fenêtre différentes (4 s et 20 s) ne posent aucun problème.
 
-![Architecture du système TinyML](images/architecture.png)
+![Architecture du système TinyML](images/architecture_simple.png)
 
 | Carte | Rôle | Modèle embarqué |
 |---|---|---|
